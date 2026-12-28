@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="sharedpref" path="prefs.xml" />
+        <include domain="database" path="anews.db" />
+        <include domain="database" path="anews.db-wal" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="sharedpref" path="prefs.xml" />
+        <include domain="database" path="anews.db" />
+        <include domain="database" path="anews.db-wal" />
+    </device-transfer>
+</data-extraction-rules>

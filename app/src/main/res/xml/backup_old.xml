@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <include domain="sharedpref" path="prefs.xml" />
+    <include domain="database" path="anews.db" />
+    <include domain="database" path="anews.db-wal" />
+</full-backup-content>

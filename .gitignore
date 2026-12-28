@@ -1,0 +1,14 @@
+*.iml
+.gradle/
+.kotlin/
+.idea/
+.DS_Store
+build/
+local.properties
+*.jks
+*.keystore
+# Tool caches
+.ruff_cache/
+__pycache__/
+# APKs from "Generate Signed APK"; releases are built by CI
+/app/release/
