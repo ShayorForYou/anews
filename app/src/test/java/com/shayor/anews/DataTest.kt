@@ -121,6 +121,14 @@ class ParsingTest {
         assertEquals(Dates.parse("2026-12-18T15:00:00+00:00"), found[0].at)
     }
 
+    @Test fun `extras between chapters are not called chapters`() {
+        assertEquals("Extra 1202.5 · Illustration is out", Chapter("1202.5", "Illustration", 0, null).news)
+        assertEquals("Chapter 1203 is out", Chapter("1203", null, 0, null).news)
+        assertEquals("Chapter 45.2", Chapter.heading("45.2"))
+        assertEquals("Extra 10.6", Chapter.heading("10.6"))
+        assertEquals("Chapter Special", Chapter.heading("Special"))
+    }
+
     @Test fun `descriptions lose markup, credits and spoilers`() =
         assertEquals("One & two.\n\nThree.", AniList.prose("<i>One</i> &amp; two.<br><br>\nThree. ~!He dies!~<br>(Source: Crunchyroll)<br><b>*This includes specials</b><br>- one"))
 
@@ -362,5 +370,128 @@ class AnswersTest {
         for (wish in listOf("rezero", "re zero", "RE:ZERO", "life starting", "isekai", "ゼロ", "異世界")) assertTrue(wish, zero.answers(wish))
         assertTrue(!zero.answers("one piece") && !zero.answers("!!"))
         assertTrue(title("Pokémon", "Pokémon", "ポケモン").answers("pokemon"))
+    }
+}
+
+class ReaderTest {
+    private val words = "Sandai Kitetsu is another powerful sword that Zoro picked up in Loguetown, and it is said to be cursed. ".repeat(4)
+    private fun figure(name: String, credit: String) = """<figure><img src="https://a.example/$name.jpg?w=9"><figcaption style="display: none;">Zoro</figcaption><small class="body-img-caption">$credit</small></figure>"""
+    private fun read(inside: String) = Reader.extract("<html><body><article><p>$words</p>$inside<p>$words</p></article></body></html>", "https://a.example/x").blocks
+
+    @Test fun `a gallery is pictures with their credit and no points`() {
+        val blocks = read("""<div><img src="https://a.example/one.jpg?w=1"></div><ul><li>${figure("one", "Image via Toei Animation")}</li><li>${figure("two", "Image via Weekly Shonen Jump")}</li></ul>""")
+        assertTrue(blocks.none { it.kind == Block.Kind.Point })
+        assertEquals(listOf("Image via Toei Animation", "Image via Weekly Shonen Jump"), blocks.filter { it.kind == Block.Kind.Picture }.map { it.text })
+    }
+
+    @Test fun `a list of words stays a list`() =
+        assertEquals(listOf("First point", "Second point"), read("<ul><li>First point</li><li>${figure("one", "Image via Toei")}Second point</li></ul>").filter { it.kind == Block.Kind.Point }.map { it.text })
+
+    @Test fun `pictures that lead elsewhere are not a gallery`() =
+        assertTrue(read("""<ul><li><a href="/other-story/"><img src="https://a.example/one.jpg"></a></li></ul>""").none { it.kind == Block.Kind.Picture })
+
+    @Test fun `texts kept from an earlier version are known`() {
+        assertTrue(Body.isCurrent(Body(emptyList()).write()))
+        assertFalse(Body.isCurrent("""{"locked":false,"blocks":[]}"""))
+    }
+
+    @Test fun `the summary finds its way through the link`() {
+        val digest = Digest(listOf(21 to 1150, 5 to 3), listOf(-7L, 9L))
+        val (episodes, stories) = digest.address().substringAfter('?').split('&').map { it.substringAfter('=') }
+        assertEquals(digest, Digest.read(episodes, stories))
+        assertEquals(Digest(emptyList(), emptyList()), Digest.read("x,1", null))
+    }
+
+    @Test fun `links and strong words are kept with their places`() {
+        val block = read("""<p>Read  the <a href="/full">whole <b>story</b> </a>and <em>smile</em>, for it is long enough to count as text here.</p>""").first { it.text.startsWith("Read") }
+        assertTrue(block.text.startsWith("Read the whole story and smile, for"))
+        fun of(kind: Mark.Kind) = block.marks.single { it.kind == kind }.let { block.text.substring(it.from, it.to) }
+        assertEquals("whole story", of(Mark.Kind.Link)); assertEquals("story", of(Mark.Kind.Strong)); assertEquals("smile", of(Mark.Kind.Slanted))
+        assertEquals("https://a.example/full", block.marks.single { it.kind == Mark.Kind.Link }.url)
+        val body = Body(listOf(block, Block(Block.Kind.Picture, "", "https://a.example/one.jpg", about = "Zoro")))
+        assertEquals(body, Body.read(body.write()))
+    }
+
+    @Test fun `links that are no pages are only words`() = assertTrue(read("""<p>Do not <a href="javascript:alert(1)">press this</a>, whatever it says, since it leads to no page at all.</p>""").all { it.marks.isEmpty() })
+}
+
+class CopyTest {
+    private fun back(follows: List<Follow>) = ListFile.read(ListFile.write(follows).byteInputStream())!!
+
+    @Test fun `a copy brings the whole list back`() {
+        val soon = System.currentTimeMillis() / 1000 * 1000 + DAY
+        val list = listOf(Follow(title("One “Piece”", 21, nextEpisode = 9, nextAt = soon), Shelf.Current, 8, alerts = false, added = 5, changed = 6), Follow(title("Berserk", 2, Kind.Manga), Shelf.Paused, 300, news = false))
+        assertEquals(list, back(list).map { it.whole })
+        assertEquals(emptyList<Kept>(), back(emptyList()))
+    }
+
+    @Test fun `an old copy does not call out episodes of long ago`() = assertEquals(0L, back(listOf(Follow(title("A", nextEpisode = 3, nextAt = 1_000_000)))).single().whole!!.title.nextAt)
+
+    @Test fun `what is broken is left out`() = assertEquals(0, ListFile.read("""{"anews":1,"list":[{"shelf":"Current"},{"title":{"id":1},"shelf":"Nowhere"}]}""".byteInputStream())!!.size)
+}
+
+class SummaryTest {
+    private val zone = java.time.ZoneId.of("UTC")
+    private val day = LocalDate.of(2026, 12, 30)
+    private fun at(hour: Int, of: LocalDate = day) = of.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
+
+    @Test fun `an episode that has aired today is still one of today`() {
+        val moved = Follow(title("Aired", 1, nextEpisode = 6, nextAt = at(16, day.plusDays(7))))
+        val coming = Follow(title("Coming", 2, nextEpisode = 3, nextAt = at(21)))
+        val paused = Follow(title("Paused", 3, nextEpisode = 3, nextAt = at(21)), Shelf.Paused)
+        val week = listOf(Airing(title("Aired", 1), 5, at(16)), Airing(title("Coming", 2), 3, at(21)), Airing(title("Not followed", 9), 1, at(10)))
+        assertEquals(listOf(1 to 5, 2 to 3), Digest.day(listOf(moved, coming, paused), week, day, zone).map { it.title.id to it.episode })
+    }
+
+    @Test fun `the summary keeps its hour when the clocks change`() {
+        val berlin = java.time.ZoneId.of("Europe/Berlin")
+        assertEquals(12 * 60 + 60L, Schedule.wait(LocalDateTime.of(2026, 10, 24, 20, 0), 8, berlin).toMinutes())
+        assertEquals(12 * 60 - 60L, Schedule.wait(LocalDateTime.of(2026, 3, 28, 20, 0), 8, berlin).toMinutes())
+    }
+}
+
+class DeckTest {
+    private val zone = java.time.ZoneId.of("UTC")
+    private val now = LocalDate.of(2026, 12, 30).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+    private fun manga(id: Int, progress: Int, chapter: String, at: Long) = Follow(title("Manga", id).copy(kind = Kind.Manga, episodes = 0), progress = progress, chapter = chapter, chapterAt = at)
+
+    @Test fun `what airs soon comes first, then what is ready, then what is far off`() {
+        val far = Follow(title("Far", 1, nextEpisode = 1, nextAt = now + 10 * DAY, episodes = 12), Shelf.Planned)
+        val soon = Follow(title("Soon", 2, nextEpisode = 4, nextAt = now + 3 * HOUR), progress = 1)
+        val behind = Follow(title("Behind", 3, nextEpisode = 6, nextAt = now + 5 * DAY, episodes = 12), progress = 3)
+        val held = Follow(title("Held", 4, nextEpisode = 6, nextAt = now + DAY), Shelf.Paused)
+        val over = Follow(title("Over", 5, episodes = 12), Shelf.Current, progress = 12)
+        val cards = Deck.of(listOf(far, soon, behind, held, over), emptyList(), now, zone)
+        assertEquals(listOf(2, 3, 1), cards.map { it.id })
+        assertEquals(listOf("Episode 4", "Episode 4", "Episode 1"), cards.map { it.heading })
+        assertEquals(listOf(false, true, false), cards.map { it.ready })
+        assertEquals("3 watched · 2 left", cards[1].mine); assertEquals("5 of 12 out", cards[1].theirs); assertEquals(12, cards[1].length)
+        assertEquals("12 episodes", cards[2].mine); assertEquals("", cards[2].theirs)
+    }
+
+    @Test fun `today's episode is ready as soon as it has aired`() {
+        val moved = Follow(title("Aired", 1, nextEpisode = 6, nextAt = now + 7 * DAY - HOUR), progress = 4)
+        val week = listOf(Airing(title("Aired", 1), 5, now - HOUR))
+        assertEquals("Episode 5" to true, Deck.of(listOf(moved), week, now, zone).single().let { it.heading to it.ready })
+        assertEquals("Episode 6" to false, Deck.of(listOf(moved.copy(progress = 5)), week, now, zone).single().let { it.heading to it.ready })
+    }
+
+    @Test fun `chapters wait to be read, and extras are shown for a few days`() {
+        assertEquals("Chapter 11", Deck.of(listOf(manga(1, 10, "12", now - 30 * DAY)), emptyList(), now, zone).single().heading)
+        assertEquals("Extra 12.5", Deck.of(listOf(manga(1, 12, "12.5", now - DAY)), emptyList(), now, zone).single().heading)
+        assertEquals("Chapter 1203", Deck.of(listOf(manga(1, 0, "1203", now - DAY)), emptyList(), now, zone).single().heading)
+        assertEquals(0, Deck.of(listOf(manga(1, 12, "12.5", now - 9 * DAY), manga(2, 12, "12", now - DAY)), emptyList(), now, zone).size)
+    }
+
+    @Test fun `turning goes round`() {
+        val cards = Deck.of((1..3).map { Follow(title("T$it", it, nextEpisode = 1, nextAt = now + it * HOUR)) }, emptyList(), now, zone)
+        assertEquals(1, Deck.step(cards, 1, 1)); assertEquals(2, Deck.step(cards, 1, -1)); assertEquals(0, Deck.step(cards, 3, 1)); assertEquals(1, Deck.step(cards, 99, 1)); assertEquals(0, Deck.step(emptyList(), 1, 1))
+    }
+}
+
+class VersionTest {
+    @Test fun `versions are compared by their numbers`() {
+        assertTrue(Updates.isNewer("1.0.1", "1.0.0")); assertTrue(Updates.isNewer("1.10", "1.9.9")); assertTrue(Updates.isNewer("1.1.0", "1.1.0-beta1"))
+        assertFalse(Updates.isNewer("1.0.0", "1.0.0")); assertFalse(Updates.isNewer("1.0", "1.0.0")); assertFalse(Updates.isNewer("1.1.0-beta1", "1.1.0")); assertFalse(Updates.isNewer("latest", "1.0.0"))
     }
 }

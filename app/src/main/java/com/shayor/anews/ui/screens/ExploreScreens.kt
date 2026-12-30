@@ -51,7 +51,7 @@ fun ExploreScreen() {
         item("search") {
             val place = rememberPlace()
             Row(
-                Modifier.padding(horizontal = 14.dp, vertical = 12.dp).fillMaxWidth().then(place.modifier).pressable("search") { model.navigator.open(Page.Search, place.bounds) }.height(58.dp).clip(Shapes.Frame).background(Tone.Raised),
+                Modifier.padding(horizontal = 14.dp, vertical = 12.dp).fillMaxWidth().then(place.modifier).pressable("search") { model.navigator.open(Page.Search(), place.bounds) }.height(58.dp).clip(Shapes.Frame).background(Tone.Raised),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f).padding(start = 26.dp)) {
@@ -139,7 +139,7 @@ internal fun standing(follow: Follow, now: Long): String {
     val title = follow.title
     return when {
         title.nextAt > now -> "Episode ${title.nextEpisode} ${until(title.nextAt, now)}"
-        title.kind == Kind.Manga && follow.chapter != null -> "Chapter ${follow.chapter} · ${ago(follow.chapterAt, now)}"
+        title.kind == Kind.Manga && follow.chapter != null -> "${Chapter.heading(follow.chapter)} · ${ago(follow.chapterAt, now)}"
         else -> title.statusLabel
     }
 }
@@ -185,7 +185,7 @@ fun LibraryScreen(active: () -> Boolean, explore: () -> Unit, sort: () -> Unit) 
             item("title") {
                 val left = timed(all) { now -> all.orEmpty().values.sumOf { it.waiting(now) } }
                 val total = all?.size ?: 0
-                TabTitle("My List", if (all == null) null else (if (total == 1) "1 title" else "$total titles") + if (left > 0) ", $left to catch up on" else "") { IconButton(Line.Plus, "Add a title") { model.navigator.open(Page.Search) } }
+                TabTitle("My List", if (all == null) null else (if (total == 1) "1 title" else "$total titles") + if (left > 0) ", $left to catch up on" else "") { IconButton(Line.Plus, "Add a title") { model.navigator.open(Page.Search()) } }
             }
             if (all?.isEmpty() == true) {
                 item("first") { Empty(Line.Library, "Your list is empty", "Follow an anime or a manga and it is kept here, with your place in it and its next episode.") { Button("Find something to follow", icon = Line.Explore, onClick = explore) } }
@@ -211,7 +211,7 @@ fun LibraryScreen(active: () -> Boolean, explore: () -> Unit, sort: () -> Unit) 
             }
             when {
                 all == null -> items(3) { SlotBones(beat = rememberBeat()) }
-                shown.isEmpty() && wish.isNotEmpty() -> item("none") { Empty(Line.Search, "Not on your list", "No title of yours matches “$wish”.") { Button("Find it to add", icon = Line.Search) { model.navigator.open(Page.Search) } } }
+                shown.isEmpty() && wish.isNotEmpty() -> item("none") { Empty(Line.Search, "Not on your list", "No title of yours matches “$wish”.") { Button("Find it to add", icon = Line.Search) { model.navigator.open(Page.Search()) } } }
                 shown.isEmpty() -> item("empty") { Empty(Line.Buzz, "Nothing here", "Open a title on your list to move it to this shelf.") { Button("Show everything") { shelf = 0; kind = 0 } } }
                 prefs.grid -> items(shown.chunked(across), { "g${it[0].id}" }, { "covers" }) { row ->
                     Row(Modifier.animateItem().padding(start = 14.dp, end = 14.dp, bottom = 18.dp), Arrangement.spacedBy(10.dp)) {

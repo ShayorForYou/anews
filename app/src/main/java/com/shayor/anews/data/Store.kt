@@ -70,6 +70,13 @@ class Store(context: Context) : SQLiteOpenHelper(context, "anews.db", null, 1) {
     fun saved(): List<Story> = stories("saved > 0 ORDER BY saved DESC")
     fun byId(id: Long): Story? = stories("id = ?", "$id").firstOrNull()
 
+    /** Stories with every one of these words in the headline or the summary, the newest first. */
+    fun search(words: List<String>): List<Story> {
+        if (words.isEmpty()) return emptyList()
+        val like = words.flatMap { word -> "%${word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")}%".let { listOf(it, it) } }
+        return stories(words.joinToString(" AND ") { "(title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\')" } + " ORDER BY time DESC LIMIT 120", *like.toTypedArray())
+    }
+
     /** Recent stories without a picture whose page hasn't been asked for one yet. */
     fun bare(since: Long): List<Story> = stories("image IS NULL AND looked = 0 AND time > ? ORDER BY time DESC LIMIT 24", "$since")
 

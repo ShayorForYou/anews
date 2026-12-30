@@ -19,6 +19,7 @@ import com.shayor.anews.MainActivity
 import com.shayor.anews.R
 import com.shayor.anews.data.Clusters
 import com.shayor.anews.data.DAY
+import com.shayor.anews.data.Digest
 import com.shayor.anews.data.Event
 import com.shayor.anews.data.Follow
 import com.shayor.anews.data.HOUR
@@ -26,10 +27,9 @@ import com.shayor.anews.data.MINUTE
 import com.shayor.anews.data.Match
 import com.shayor.anews.data.PrefStore
 import com.shayor.anews.data.Repository
-import com.shayor.anews.data.Shelf
 import com.shayor.anews.data.Story
 import com.shayor.anews.data.Title
-import com.shayor.anews.data.dayOf
+import com.shayor.anews.ui.hourOf
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.filterNotNull
@@ -118,17 +118,16 @@ class Alerts(private val context: Context, private val prefs: PrefStore, private
 
     suspend fun digest() {
         val now = System.currentTimeMillis()
-        val follows = repository.followsNow()
-        val today = LocalDate.now()
-        val mine = follows.values.filter { it.shelf != Shelf.Paused && it.title.nextAt > 0 && dayOf(it.title.nextAt) == today }.sortedBy { it.title.nextAt }
+        val week = withTimeoutOrNull(2000) { repository.week.filterNotNull().first() }.orEmpty()
+        val mine = Digest.day(repository.followsNow().values, week, LocalDate.now())
         val top = withTimeoutOrNull(4000) { repository.edition.filterNotNull().first() }?.top.orEmpty().filter { now - it.newest < DAY }.take(4)
-        val lines = mine.take(4).map { "${it.title.name} · Episode ${it.title.nextEpisode}" } + top.map { it.lead.title }
+        val lines = mine.take(4).map { "${it.title.name} · ${it.label}" + if (it.at <= now) " is out" else ", ${hourOf(it.at)}" } + top.map { it.lead.title }
         if (lines.isEmpty() || visible) return
         val heading = if (mine.isEmpty()) "Today in anime" else if (mine.size == 1) "1 episode today" else "${mine.size} episodes today"
         show(
             DIGEST.hashCode(),
             NotificationCompat.Builder(context, DIGEST).setContentTitle(heading).setContentText(lines[0])
-                .setStyle(NotificationCompat.InboxStyle().also { style -> lines.forEach(style::addLine) }).setContentIntent(open("home", 1)),
+                .setStyle(NotificationCompat.InboxStyle().also { style -> lines.forEach(style::addLine) }).setContentIntent(open(Digest(mine.take(20).map { it.title.id to it.episode }, top.map { it.lead.id }).address(), 1)),
         )
     }
 
@@ -146,13 +145,22 @@ class Alerts(private val context: Context, private val prefs: PrefStore, private
         val channel = if (prefs.now.isQuiet(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))) QUIET else wanted
         val picture = if (prefs.now.saver) null else picture(event.image, event.sort == Event.Sort.News)
         val id = event.key.hashCode()
-        val target = if (event.sort == Event.Sort.News) "story/${event.key.removePrefix("news:")}" else "title/${event.titleId}"
+        val target = when (event.sort) {
+            Event.Sort.News -> "story/${event.key.removePrefix("news:")}"
+            Event.Sort.Chapter -> "chapter/${event.titleId}"
+            else -> "title/${event.titleId}"
+        }
         val builder = NotificationCompat.Builder(context, channel).setContentTitle(event.heading).setContentText(event.text).setLargeIcon(picture)
             .setWhen(event.time).setShowWhen(true).setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
             .setPriority(if (channel == NEWS || channel == QUIET) NotificationCompat.PRIORITY_DEFAULT else NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(open(target, id))
         if (event.sort == Event.Sort.News && picture != null) builder.setStyle(NotificationCompat.BigPictureStyle().bigPicture(picture).bigLargeIcon(null as Bitmap?).setSummaryText(event.text))
         else builder.setStyle(NotificationCompat.BigTextStyle().bigText(event.text))
+        // The publisher's own page or app. The alert stays, so that the chapter can be marked afterwards.
+        if (event.sort == Event.Sort.Chapter && event.url != null) {
+            val read = Intent(Intent.ACTION_VIEW, Uri.parse(event.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            builder.addAction(0, "Read", PendingIntent.getActivity(context, id, read, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+        }
         val number = event.key.substringAfterLast(':').toFloatOrNull()?.toInt()
         if (number != null && (event.sort == Event.Sort.Episode || event.sort == Event.Sort.Chapter)) {
             val mark = Intent(context, ActionReceiver::class.java).setAction(ActionReceiver.DONE).setData(Uri.parse("anews://done/$id"))

@@ -6,9 +6,18 @@ import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import org.jsoup.nodes.Node
+import org.jsoup.nodes.TextNode
 
+/** A stretch of a text that is set apart: strong, slanted, or leading to [url]. */
 @Immutable
-data class Block(val kind: Kind, val text: String, val image: String? = null) {
+data class Mark(val from: Int, val to: Int, val kind: Kind, val url: String? = null) {
+    enum class Kind { Strong, Slanted, Link }
+}
+
+/** A piece of an article. [text] is the caption of a picture, and [about] says what is on it, for those who can't see it. */
+@Immutable
+data class Block(val kind: Kind, val text: String, val image: String? = null, val marks: List<Mark> = emptyList(), val about: String? = null) {
     enum class Kind { Text, Heading, Quote, Point, Picture }
 }
 
@@ -28,18 +37,34 @@ data class Body(val blocks: List<Block>, val locked: Boolean = false, val image:
         return minOf(first.length, said.length) >= 20 && (first.startsWith(said) || said.startsWith(first))
     }
 
-    fun write(): String = JSONObject().put("locked", locked).put("image", image).put(
-        "blocks", JSONArray(blocks.map { JSONObject().put("k", it.kind.name).put("t", it.text).put("i", it.image) }),
+    fun write(): String = JSONObject().put("v", VERSION).put("locked", locked).put("image", image).put(
+        "blocks", JSONArray(blocks.map { JSONObject().put("k", it.kind.name).put("t", it.text).put("i", it.image).put("a", it.about).put("m", JSONArray(it.marks.map { m -> JSONObject().put("f", m.from).put("t", m.to).put("k", m.kind.name).put("u", m.url) })) }),
     ).toString()
 
     companion object {
+        /** Goes up when pages are read better than before, so that texts kept from earlier are fetched anew. */
+        private const val VERSION = 3
+
+        fun isCurrent(text: String) = runCatching { JSONObject(text).optInt("v", 1) }.getOrDefault(0) >= VERSION
+
         fun read(text: String): Body {
             val json = JSONObject(text)
             val list = json.getJSONArray("blocks")
             return Body(
-                List(list.length()) { i -> list.getJSONObject(i).let { Block(Block.Kind.valueOf(it.getString("k")), it.getString("t"), it.optString("i").ifEmpty { null }) } },
+                List(list.length()) { i -> list.getJSONObject(i).let { block(it) } },
                 json.optBoolean("locked"), json.optString("image").ifEmpty { null },
             )
+        }
+
+        private fun block(json: JSONObject): Block {
+            val text = json.getString("t")
+            val marks = json.optJSONArray("m").objects().mapNotNull { m ->
+                val kind = Mark.Kind.entries.find { it.name == m.optString("k") }
+                val from = m.optInt("f")
+                val to = m.optInt("t")
+                if (kind == null || from !in 0 until to || to > text.length) null else Mark(from, to, kind, m.text("u"))
+            }
+            return Block(Block.Kind.valueOf(json.getString("k")), text, json.text("i"), marks, json.text("a"))
         }
     }
 }
@@ -49,6 +74,9 @@ object Reader {
     private const val NOISE = "script,style,noscript,nav,aside,footer,form,button,iframe,svg,template,header nav,[aria-hidden=true],[hidden],[role=navigation],[role=complementary]"
     private val noisy = Regex("""(^|[-_\s])(related|promo|newsletter|share|social|sidebar|comment|comments|advert|ad|ads|recirc|recommended|subscribe|breadcrumb|cookie|consent|toolbar|byline|tags|most-read|also-read|more-on)([-_\s]|$)""", RegexOption.IGNORE_CASE)
     private val filler = Regex("""^(advertisement|sign up|subscribe|read more|follow us|share this|click here|download our|get the latest|this article was|copyright|©|related:|also read|আরও পড়ুন|আরো পড়ুন)""", RegexOption.IGNORE_CASE)
+
+    private val imageFile = Regex("""\.(jpe?g|png|webp|avif)([?#]|$)""", RegexOption.IGNORE_CASE)
+    private val hiding = Regex("""display\s*:\s*none""", RegexOption.IGNORE_CASE)
 
     fun extract(html: String, url: String): Body {
         val page = Jsoup.parse(html, url)
@@ -121,14 +149,34 @@ object Reader {
 
     private fun blocks(root: Element): List<Block> {
         val out = ArrayList<Block>()
-        val pictures = HashSet<String>()
+        val pictures = HashMap<String, Int>()
+        fun show(element: Element) {
+            val (url, caption, about) = picture(element) ?: return
+            val at = pictures.putIfAbsent(url.substringBefore('?'), out.size)
+            // Galleries come twice, and often only the second time with their captions.
+            if (at == null) out += Block(Block.Kind.Picture, caption, url, about = about) else if (out[at].text.isEmpty()) out[at] = out[at].copy(text = caption)
+        }
+        fun list(element: Element) {
+            val wordy = linkShare(element) < 0.4
+            for (item in element.children()) {
+                if (item.selectFirst("img") == null) {
+                    if (wordy) add(out, Block.Kind.Point, item)
+                    continue
+                }
+                // A gallery is a list of pictures. What stands inside a figure is its caption and not a point of the list.
+                val words = item.clone().apply { select("figure,picture,img").remove() }
+                val gallery = words.text().isBlank() && item.select("a:has(img)").all { imageFile.containsMatchIn(it.attr("href")) }
+                if (gallery || wordy) item.select("figure").ifEmpty { item.select("img") }.forEach(::show)
+                if (wordy) add(out, Block.Kind.Point, words)
+            }
+        }
         fun walk(element: Element) {
             for (child in element.children()) when (child.tagName()) {
                 "p" -> add(out, Block.Kind.Text, child)
                 "h2", "h3", "h4" -> if (child.text().length < 160) add(out, Block.Kind.Heading, child)
                 "blockquote" -> add(out, Block.Kind.Quote, child)
-                "ul", "ol" -> if (linkShare(child) < 0.4) child.children().forEach { add(out, Block.Kind.Point, it) }
-                "figure", "img", "picture" -> picture(child)?.let { (url, caption) -> if (pictures.add(url.substringBefore('?'))) out += Block(Block.Kind.Picture, caption, url) }
+                "ul", "ol" -> list(child)
+                "figure", "img", "picture" -> show(child)
                 "table", "video", "audio" -> Unit
                 else -> if (child.children().isEmpty() && child.tagName() == "div" && child.text().length > 80) add(out, Block.Kind.Text, child) else walk(child)
             }
@@ -140,20 +188,53 @@ object Reader {
     }
 
     private fun add(out: MutableList<Block>, kind: Block.Kind, element: Element) {
-        val text = element.text().replace('\u00A0', ' ').trim()
+        val (text, marks) = words(element)
         if (text.length < 2 || filler.containsMatchIn(text) && text.length < 160) return
         if (text.length < 200 && linkShare(element) > 0.7) return
         if (out.lastOrNull()?.text == text) return
-        out += Block(kind, text)
+        out += Block(kind, text, marks = marks)
     }
 
-    private fun picture(element: Element): Pair<String, String>? {
+    /** The words of an element with single spaces between them, and what is set apart in them. */
+    private fun words(element: Element): Pair<String, List<Mark>> {
+        val out = StringBuilder()
+        val marks = ArrayList<Mark>()
+        fun gap() { if (out.isNotEmpty() && out.last() != ' ') out.append(' ') }
+        fun walk(node: Node) {
+            if (node is TextNode) return node.wholeText.forEach { if (it.isWhitespace() || it == '\u00A0') gap() else if (it != '\u200B' && it != '\u00AD') out.append(it) }
+            if (node !is Element) return
+            if (node.isBlock || node.tagName() == "br") gap()
+            val from = out.length
+            node.childNodes().forEach(::walk)
+            val url = if (node.tagName() == "a") node.attr("abs:href").takeIf { it.startsWith("https://") || it.startsWith("http://") } else null
+            val kind = when (node.tagName()) { "b", "strong" -> Mark.Kind.Strong; "i", "em", "cite" -> Mark.Kind.Slanted; "a" -> if (url != null) Mark.Kind.Link else null; else -> null }
+            // Spaces at either end stay outside.
+            var to = out.length
+            while (to > from && out[to - 1] == ' ') to--
+            if (kind != null && to > from) marks += Mark(from, to, kind, url)
+            if (node.isBlock) gap()
+        }
+        walk(element)
+        return out.trimEnd().toString() to marks
+    }
+
+    private fun picture(element: Element): Triple<String, String, String?>? {
         val img = if (element.tagName() == "img") element else element.selectFirst("img") ?: return null
         val set = img.attr("srcset").ifEmpty { element.selectFirst("source[srcset]")?.attr("srcset").orEmpty() }
         val url = largest(set) ?: listOf("data-src", "src").map { img.attr("abs:$it") }.firstOrNull { it.startsWith("http") } ?: return null
         val width = img.attr("width").toIntOrNull()
         if (!url.startsWith("http") || width != null && width < 200 || ".svg" in url || ".gif" in url) return null
-        return url to (element.selectFirst("figcaption")?.text()?.trim().orEmpty())
+        val caption = caption(element)
+        val about = listOf(img.attr("alt"), element.selectFirst("figcaption")?.text().orEmpty()).map { it.trim() }.firstOrNull { it.isNotEmpty() && it != caption }
+        return Triple(url, caption, about)
+    }
+
+    /** What the publisher shows below a picture. Some hide a description in the caption and put the credit in small print after it. */
+    private fun caption(element: Element): String {
+        val said = element.selectFirst("figcaption")
+        val credit = element.selectFirst("small[class*=caption]")?.text()?.trim().orEmpty()
+        val hidden = said != null && hiding.containsMatchIn(said.attr("style"))
+        return if (credit.isNotEmpty() && (said == null || hidden)) credit else listOf(said?.text()?.trim().orEmpty(), credit).filter { it.isNotEmpty() }.distinct().joinToString(" · ")
     }
 
     private fun largest(set: String): String? = set.split(Regex(""",\s+""")).mapNotNull { part ->

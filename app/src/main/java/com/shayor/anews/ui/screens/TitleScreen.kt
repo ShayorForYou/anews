@@ -31,8 +31,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shayor.anews.data.*
 import com.shayor.anews.ui.*
 import com.shayor.anews.ui.kit.*
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -74,6 +76,21 @@ fun TitleScreen(id: Int, card: Title?, entry: Entry, /** Only drawn to see to it
     val list = rememberLazyListState(cacheWindow = Near)
     val scope = rememberCoroutineScope()
     val under = with(LocalDensity.current) { (statusBar() + 56.dp).roundToPx() }
+    // An alert about a chapter leads to that chapter, once all that lies above it is there and it will not be pushed away again.
+    if (!rehearsal && model.seeking == id) LaunchedEffect(Unit) {
+        try {
+            withTimeoutOrNull(8000) { snapshotFlow { entry.settled && (step >= 4 || failed) }.first { it } }
+            val known = model.repository.follows.filterNotNull().first()[id]
+            val now = detail?.title ?: card ?: known?.title
+            if (known?.chapter != null && now != null) {
+                withFrameNanos { }
+                val above = 2 + listOf(step >= 2 && !detail?.about.isNullOrEmpty(), step >= 3 && run.arcs.isNotEmpty(), step >= 3 && seasons.size > 1, true, now.nextAt > Clock.now).count { it }
+                list.animateScrollToItem(above, -under)
+            }
+        } finally {
+            model.seeking = null
+        }
+    }
     var turned by remember { mutableStateOf<Leaf?>(null) }
     var earlier by remember { mutableStateOf(false) }
     var later by remember { mutableStateOf(false) }
@@ -336,7 +353,7 @@ private fun NewestChapter(follow: Follow) {
     val url = follow.chapterUrl
     Row(Modifier.padding(horizontal = 20.dp).padding(top = 14.dp).fillMaxWidth().card().padding(start = 20.dp, end = 14.dp, top = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), Arrangement.spacedBy(1.dp)) {
-            Label("Chapter ${follow.chapter}", style = Type.Section)
+            Label(Chapter.heading(follow.chapter.orEmpty()), style = Type.Section)
             Label("Newest, ${dayName(dayOf(follow.chapterAt))}", style = Type.Label, color = Tone.Muted)
         }
         if (url != null) Button("Read", icon = Line.Open) { model.launch(url) }

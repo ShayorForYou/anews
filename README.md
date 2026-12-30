@@ -24,6 +24,7 @@ Anews tells you when the next episode airs, keeps your place in every anime and 
 **My List**
 - Anime and manga under Watching, Planned, Finished and Paused, each with your progress.
 - A countdown to your next episode, search, and sorting by recent, next episode, most to catch up, name or score.
+- Save a copy of your list to a file and put it back on any phone.
 - Seasons for long shows such as One Piece, and your progress never runs past what has aired.
 
 **Alerts**
@@ -31,9 +32,14 @@ Anews tells you when the next episode airs, keeps your place in every anime and 
 - New chapters in English, news about your titles, and sequels once they are announced.
 - Quiet hours, a daily summary, and a "Mark as watched" button on the notification.
 
+**Widget**
+- A card for each title on your list, with its cover, a live countdown to the next episode and a line that shows how far you are. Arrows turn the cards.
+- Episodes to watch and chapters to read have cards too. Small, wide or tall, in the colours of your theme.
+
 **News**
 - 14 outlets to choose from, including Anime News Network, Crunchyroll News, MyAnimeList and Anime Corner.
-- The same story from several outlets is shown once, and articles open in a clean reader.
+- The same story from several outlets is shown once, and articles open in a clean reader with links and pictures you can enlarge.
+- Search the stories of the last three weeks.
 
 **Explore**
 - Trending anime and manga, genres, and search by English or Japanese name.
@@ -52,7 +58,7 @@ Requires Android 8.0 or newer. The download is about 3 MB. Each release has a `S
 
 There is no account, no advertising and no analytics. The list, settings and history are kept on the phone. If Android's own backup is switched on, it includes them.
 
-The app talks to these services to do its work: [AniList](https://anilist.co) for titles and schedules, [MangaDex](https://mangadex.org) for chapter dates, [Wikipedia](https://en.wikipedia.org) and [TVmaze](https://www.tvmaze.com) for the seasons of long shows, YouTube for trailer pictures, and the outlets you read. More on the [privacy page](https://shayorforyou.github.io/anews/privacy/).
+The app talks to these services to do its work: [AniList](https://anilist.co) for titles and schedules, [MangaDex](https://mangadex.org) for chapter dates, [Wikipedia](https://en.wikipedia.org) and [TVmaze](https://www.tvmaze.com) for the seasons of long shows, YouTube for trailer pictures, the outlets you read, and this project’s own website and release page on GitHub to see once a day whether there is a new version. More on the [privacy page](https://shayorforyou.github.io/anews/privacy/).
 
 ## Building
 
@@ -68,7 +74,7 @@ Kotlin and Jetpack Compose. Open the project in Android Studio, or run:
 
 Everything happens on `main`. Every push to it is tested, linted and built by [GitHub Actions](.github/workflows/ci.yml). A tag publishes a release.
 
-1. Raise `versionName` and `versionCode` in `app/build.gradle.kts`.
+1. Raise `versionName` and `versionCode` in `app/build.gradle.kts`, and `version` in `docs/version.json`, from which installed apps learn of the release. They wait until it is really out. Leave that file alone for a trial version such as `1.1.0-beta1`.
 2. Write `.github/release-notes/<version>.md`.
 3. Push `main`, then the tag:
 

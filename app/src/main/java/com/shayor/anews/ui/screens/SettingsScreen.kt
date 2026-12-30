@@ -48,6 +48,7 @@ import com.shayor.anews.data.Prefs
 import com.shayor.anews.data.Title
 import com.shayor.anews.ui.*
 import com.shayor.anews.ui.kit.*
+import com.shayor.anews.widget.NextWidget
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -68,6 +69,8 @@ internal fun SettingsScreen() {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (!granted) notifications() }
     fun allow() { if (Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else notifications() }
     val exact = rememberAllowed { Schedule.exact(it) }
+    val offered = remember { NextWidget.canOffer(context) }
+    val newer by model.newVersion.collectAsStateWithLifecycle()
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val next = timed(follows) { now -> follows.values.filter { it.tells && it.title.nextAt > now }.minByOrNull { it.title.nextAt }?.title }
@@ -139,16 +142,42 @@ internal fun SettingsScreen() {
                 Tongues(art.firstOrNull { it?.english != null && it.english != it.romaji }, prefs.english, Modifier.padding(horizontal = 20.dp).padding(top = 4.dp))
             }
         }
+        if (offered) item("widget") {
+            Column(Modifier.padding(top = 24.dp)) {
+                Heading("On your home screen")
+                Row(Modifier.padding(horizontal = 20.dp).padding(top = 4.dp).fillMaxWidth().card().padding(start = 18.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(1.dp)) {
+                        Label("Next episode widget", style = Type.Head, lines = 2)
+                        Label("A card for each title, with a countdown and what is ready", style = Type.Meta, color = Tone.Muted, lines = 3)
+                    }
+                    Button("Add") { NextWidget.offer(context) }
+                }
+            }
+        }
         item("import") {
             Column(Modifier.padding(top = 24.dp)) {
                 Heading("Bring your list")
                 Import(Modifier.padding(horizontal = 20.dp).padding(top = 4.dp))
             }
         }
+        if (follows.isNotEmpty()) item("copy") {
+            val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> uri?.let(model::keepCopy) }
+            Column(Modifier.padding(top = 24.dp)) {
+                Heading("Keep it safe")
+                Row(Modifier.padding(horizontal = 20.dp).padding(top = 4.dp).fillMaxWidth().card().padding(start = 18.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(1.dp)) {
+                        Label("Save a copy of your list", style = Type.Head, lines = 2)
+                        Label("Choose the file under Bring your list to put it back", style = Type.Meta, color = Tone.Muted, lines = 3)
+                    }
+                    Button("Save") { runCatching { save.launch("anews-list-${java.time.LocalDate.now()}.json") } }
+                }
+            }
+        }
         item("app") {
             Column(Modifier.fillMaxWidth().padding(horizontal = 40.dp).padding(top = 40.dp, bottom = 10.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
                 Mark(size = 52.dp)
-                Label("Anews " + remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }, Modifier.padding(top = 4.dp), Type.Head)
+                Label("Anews ${model.currentVersion}", Modifier.padding(top = 4.dp), Type.Head)
+                newer?.let { version -> Button("Get version $version", Modifier.padding(vertical = 8.dp), Line.Import) { model.getVersion() } }
                 Label("Titles and schedules come from AniList, chapter dates from MangaDex, the seasons of long shows from Wikipedia and TVmaze, and stories from their publishers. Your list stays on this phone.", style = Type.Meta, color = Tone.Muted, align = TextAlign.Center, lines = 8)
             }
         }
@@ -479,7 +508,7 @@ private fun Tray(onOpen: () -> Unit) {
     ) {
         Sheet("", Modifier.padding(bottom = 9.dp))
         Label("Choose a file", style = Type.Lead)
-        Label("gdpr_data.json from AniList, or a MyAnimeList export", style = Type.Meta, color = Tone.Muted, align = TextAlign.Center, lines = 3)
+        Label("gdpr_data.json from AniList, a MyAnimeList export, or a copy saved here", style = Type.Meta, color = Tone.Muted, align = TextAlign.Center, lines = 3)
     }
 }
 

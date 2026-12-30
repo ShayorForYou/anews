@@ -181,7 +181,7 @@ private val Faces = androidx.compose.ui.BiasAlignment(0f, -0.6f)
 
 /** A picture from the web, on a ground of [tint] while it loads. If a smaller cut is in memory, that shows at once. */
 @Composable
-fun Picture(url: String?, tint: Int, modifier: Modifier = Modifier, cut: Cut = Cut.Small, scale: ContentScale = ContentScale.Crop, at: androidx.compose.ui.Alignment = Faces) {
+fun Picture(url: String?, tint: Int, modifier: Modifier = Modifier, cut: Cut = Cut.Small, scale: ContentScale = ContentScale.Crop, at: androidx.compose.ui.Alignment = Faces, /** What is on it, where that is more than decoration. */ about: String? = null) {
     val base = modifier.drawBehind { drawRect(if (tint == 0) Tone.Well else lerp(Tone.Well, Color(tint), 0.34f)) }
     if (url == null) {
         Box(base)
@@ -196,7 +196,7 @@ fun Picture(url: String?, tint: Int, modifier: Modifier = Modifier, cut: Cut = C
         ImageRequest.Builder(context).data(url).memoryCacheKey("$url#${cut.tail}").placeholderMemoryCacheKey(ready).size(cut.width, cut.height)
             .networkCachePolicy(if (model.mayLoadPictures(saver)) CachePolicy.ENABLED else CachePolicy.DISABLED).crossfade(220).build()
     }
-    AsyncImage(request, null, base, alignment = at, contentScale = scale)
+    AsyncImage(request, about, base, alignment = at, contentScale = scale)
 }
 
 /** Outlets are told apart by initials in their own colour. */

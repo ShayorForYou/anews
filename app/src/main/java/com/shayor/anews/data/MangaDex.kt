@@ -4,8 +4,23 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.math.BigDecimal
 
-data class Chapter(val number: String, val name: String?, val at: Long, val url: String?)
+data class Chapter(val number: String, val name: String?, val at: Long, val url: String?) {
+    /** What the reader is told when it comes out. */
+    val news get() = heading(number) + (name?.let { " · $it" } ?: "") + " is out"
+
+    companion object {
+        /**
+         * Illustrations and side stories are numbered between two chapters, from a half upwards, and are called what they are.
+         * Smaller fractions are the parts of a chapter that was split.
+         */
+        fun isExtra(number: String): Boolean = (number.toBigDecimalOrNull()?.remainder(BigDecimal.ONE) ?: BigDecimal.ZERO) >= HALF
+        fun heading(number: String): String = (if (isExtra(number)) "Extra " else "Chapter ") + number
+
+        private val HALF = BigDecimal("0.5")
+    }
+}
 
 /** Knows when chapters come out, which AniList doesn't. Only their numbers and dates are used, and links to the publisher. */
 class MangaDex(private val http: OkHttpClient) {

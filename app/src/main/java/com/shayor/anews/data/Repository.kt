@@ -238,7 +238,10 @@ class Repository(context: Context, private val prefs: PrefStore, private val sco
     suspend fun import(name: String): Int = take(aniList.lists(name))
 
     /** Takes over what a list file holds, in the same way. */
-    suspend fun import(kept: List<Kept>, onShare: (Float) -> Unit): Int = take(aniList.kept(kept, onShare))
+    suspend fun import(kept: List<Kept>, onShare: (Float) -> Unit): Int {
+        val rest = kept.filter { it.whole == null }
+        return take(kept.mapNotNull { it.whole } + if (rest.isEmpty()) emptyList() else aniList.kept(rest, onShare))
+    }
 
     /** How many were new, or -1 if there was nothing to take. */
     private suspend fun take(found: List<Follow>): Int {
@@ -279,7 +282,7 @@ class Repository(context: Context, private val prefs: PrefStore, private val sco
         val newest = if (dex.isEmpty()) null else mangaDex.latest(dex).firstOrNull()
         edit { all -> all[follow.id]?.let { all + (it.id to it.copy(dex = dex, chapter = newest?.number ?: it.chapter, chapterAt = newest?.at ?: it.chapterAt, chapterUrl = newest?.url)) } ?: all }
         if (newest == null || follow.chapter == null || (newest.number.toFloatOrNull() ?: 0f) <= (follow.chapter.toFloatOrNull() ?: 0f)) return null
-        return Event("ch:${follow.id}:${newest.number}", Event.Sort.Chapter, follow.id, follow.title.name, "Chapter ${newest.number}" + (newest.name?.let { " · $it" } ?: "") + " is out", follow.title.cover, newest.url, newest.at)
+        return Event("ch:${follow.id}:${newest.number}", Event.Sort.Chapter, follow.id, follow.title.name, newest.news, follow.title.cover, newest.url, newest.at)
     }
 
     // Events
@@ -376,6 +379,13 @@ class Repository(context: Context, private val prefs: PrefStore, private val sco
 
     suspend fun story(id: Long): Story? = stories.value?.values?.find { it.id == id } ?: withContext(Dispatchers.IO) { store.byId(id) }
 
+    /** Stories on the phone with all the words of [text], from the outlets that are switched on. What several tell is there once. */
+    suspend fun search(text: String): List<Story> = withContext(Dispatchers.IO) {
+        val on = prefs.now.sources.mapTo(HashSet()) { it.id }
+        val edition = _edition.value
+        store.search(text.split(' ').filter { it.isNotBlank() }).filter { it.source in on || it.saved }.distinctBy { edition?.cluster(it.id)?.key ?: it.id }
+    }
+
     suspend fun setSaved(story: Story, saved: Boolean) {
         withContext(Dispatchers.IO) { store.setSaved(story.url, if (saved) System.currentTimeMillis() else 0) }
         edit(story.url) { it.copy(saved = saved) }
@@ -389,18 +399,21 @@ class Repository(context: Context, private val prefs: PrefStore, private val sco
 
     /** The readable text of a story, from the phone if it was opened before. Null when it couldn't be loaded. */
     suspend fun body(story: Story): Body? = withContext(Dispatchers.IO) {
-        store.body(story.url)?.let { kept -> runCatching { Body.read(kept) }.getOrNull()?.let { return@withContext it } }
+        val text = store.body(story.url)
+        val kept = text?.let { runCatching { Body.read(it) }.getOrNull() }
+        if (kept != null && Body.isCurrent(text)) return@withContext kept
         try {
             val body = http.fetch(Request.Builder().url(story.url).header("User-Agent", BROWSER).header("Accept", "text/html").build()) { Reader.extract(it.body.string(), it.request.url.toString()) }
+            if (body.blocks.isEmpty() && kept != null) return@withContext kept
             if (body.blocks.isNotEmpty() || body.locked) store.keepBody(story.url, body.write())
             body
         } catch (e: CancellationException) {
             throw e
         } catch (e: Refused) {
             // The publisher answered and said no. That is its choice, not a fault in the connection.
-            if (e.code in 400..499) Body(emptyList()) else null
+            kept ?: if (e.code in 400..499) Body(emptyList()) else null
         } catch (e: Exception) {
-            null
+            kept
         }
     }
 

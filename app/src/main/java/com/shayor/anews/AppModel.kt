@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.AndroidViewModel
@@ -40,7 +41,9 @@ import com.shayor.anews.data.Refused
 import com.shayor.anews.data.Repository
 import com.shayor.anews.data.Story
 import com.shayor.anews.data.Title
+import com.shayor.anews.data.Updates
 import com.shayor.anews.data.Wish
+import com.shayor.anews.ui.Look
 import com.shayor.anews.ui.Navigator
 import com.shayor.anews.ui.Page
 import com.shayor.anews.ui.kit.Refreshed
@@ -53,6 +56,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -89,7 +93,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         repository.edition.map { repository.store.saved() }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     init {
-        viewModelScope.launch { anews.alerts.banner.collect { event -> notice = Notice(event.text, event = event) { open(event) } } }
+        // Several can come at once. Each has its time, and what the reader does in between goes first.
+        viewModelScope.launch {
+            anews.alerts.banner.collect { event ->
+                val mine = Notice(event.text, event = event) { open(event) }
+                withTimeoutOrNull(8000) { snapshotFlow { notice }.first { it == null } }
+                notice = mine
+                withTimeoutOrNull(8000) { snapshotFlow { notice }.first { it !== mine } }
+                delay(250)
+            }
+        }
         if (store.now.welcomed) Schedule.apply(app, store.now)
         runCatching { network.registerDefaultNetworkCallback(online) }
     }
@@ -104,10 +117,26 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         // Whoever comes back after a while finds something else on the stage.
         if (SystemClock.elapsedRealtime() - turnedAt > 30 * MINUTE && store.turn != turn) turn(store.turn)
         viewModelScope.launch {
+            launch { checkVersion() }
             anews.alerts.episodes()
             if (repository.refresh() >= 0) prepare()
         }
     }
+
+    val currentVersion get() = anews.updates.current
+    /** A newer version of the app, if there is one. */
+    val newVersion: StateFlow<String?> = anews.updates.latest
+
+    private suspend fun checkVersion() {
+        anews.updates.check()
+        val version = newVersion.value ?: return
+        if (anews.updates.tell(version)) notice = Notice("Anews $version is out", "Get it") { getVersion() }
+    }
+
+    fun getVersion() = browse(Updates.PAGE)
+
+    /** The picture that is looked at closely. */
+    var looking by mutableStateOf<Look?>(null)
 
     /** Whose turn it is on the stage of Home. It moves on with every refresh and every new opening of the app. */
     var turn by mutableIntStateOf(store.turn)
@@ -164,6 +193,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun open(title: Title, from: Rect? = null) = navigator.open(Page.About(title.id, title), from)
     fun openTitle(id: Int) = navigator.open(Page.About(id, null), null)
+
+    /** The title whose page should go to its newest chapter, until it has. */
+    var seeking by mutableStateOf<Int?>(null)
+
+    fun openChapter(id: Int, from: Rect? = null) {
+        seeking = id
+        navigator.open(Page.About(id, null), from)
+    }
 
     /** The title the reader is about to take off their list. It leaves only once they have said so, since their place in it goes too. */
     var leaving by mutableStateOf<Follow?>(null)
@@ -244,6 +281,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun open(event: Event, from: Rect? = null) {
+        if (event.sort == Event.Sort.Chapter) return openChapter(event.titleId, from)
         if (event.sort != Event.Sort.News) return navigator.open(Page.About(event.titleId, null), from)
         viewModelScope.launch {
             val story = event.key.removePrefix("news:").toLongOrNull()?.let { repository.story(it) }
@@ -281,7 +319,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 }.getOrNull() ?: ((uri.lastPathSegment ?: "File") to 0L)
             }
             val kept = withContext(Dispatchers.IO) { runCatching { app.contentResolver.openInputStream(uri)?.use(ListFile::read) }.getOrNull() }
-            bringing = if (kept == null) Bringing(said = "$name isn’t a list from AniList or MyAnimeList", failed = true) else Bringing(Bringing.File(name, size, kept))
+            bringing = if (kept == null) Bringing(said = "$name isn’t a list from Anews, AniList or MyAnimeList", failed = true) else Bringing(Bringing.File(name, size, kept))
+        }
+    }
+
+    /** Writes the whole list to a file the reader has chosen a place for. */
+    fun keepCopy(to: Uri) {
+        viewModelScope.launch {
+            val all = repository.followsNow().values
+            val done = withContext(Dispatchers.IO) {
+                runCatching { getApplication<Application>().contentResolver.openOutputStream(to, "wt")!!.use { it.write(ListFile.write(all).toByteArray()) } }.isSuccess
+            }
+            notice = Notice(if (!done) "The copy couldn’t be saved there" else if (all.size == 1) "Copy saved with 1 title" else "Copy saved with ${all.size} titles")
         }
     }
 

@@ -22,6 +22,8 @@ import com.shayor.anews.data.Prefs
 import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.LocalDateTime
+import java.time.ZoneId
+import com.shayor.anews.widget.NextWidget
 import java.util.concurrent.TimeUnit
 
 private val Context.app get() = applicationContext as AnewsApp
@@ -65,9 +67,10 @@ object Schedule {
         manager.enqueueUniqueWork("digest", policy, OneTimeWorkRequestBuilder<DigestWorker>().setInitialDelay(wait(LocalDateTime.now(), prefs.digest)).setConstraints(online).build())
     }
 
-    fun wait(now: LocalDateTime, hour: Int): Duration {
+    /** Measured in the [zone], since a night in which the clocks change is an hour longer or shorter. */
+    fun wait(now: LocalDateTime, hour: Int, zone: ZoneId = ZoneId.systemDefault()): Duration {
         val today = now.toLocalDate().atTime(hour, 0)
-        return Duration.between(now, if (today.isAfter(now)) today else today.plusDays(1))
+        return Duration.between(now.atZone(zone), (if (today.isAfter(now)) today else today.plusDays(1)).atZone(zone))
     }
 
     /** The moment of the next alert, or null if nothing is coming. */
@@ -91,7 +94,7 @@ object Schedule {
 }
 
 /** Runs [work] while the system keeps the app awake for a broadcast. */
-private fun BroadcastReceiver.work(context: Context, work: suspend (AnewsApp) -> Unit) {
+internal fun BroadcastReceiver.work(context: Context, work: suspend (AnewsApp) -> Unit) {
     val result = goAsync()
     context.app.scope.launch {
         try {
@@ -112,7 +115,12 @@ class EpisodeReceiver : BroadcastReceiver() {
 
 /** Alarms don't survive a restart, an update, or a change of the clock or of the right to set them. */
 class RestoreReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = work(context) { Schedule.episode(it, it.repository.followsNow().values, it.prefs.now) }
+    override fun onReceive(context: Context, intent: Intent) = work(context) { app ->
+        Schedule.episode(app, app.repository.followsNow().values, app.prefs.now)
+        // The summary waits for a length of time, which leads to another hour once the clock or the time zone is a different one.
+        if (intent.action == Intent.ACTION_TIME_CHANGED || intent.action == Intent.ACTION_TIMEZONE_CHANGED) Schedule.digest(app, app.prefs.now, ExistingWorkPolicy.REPLACE)
+        NextWidget.renew(app)
+    }
 }
 
 /** The buttons on notifications. */

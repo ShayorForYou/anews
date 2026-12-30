@@ -33,6 +33,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.draw.clip
 import com.shayor.anews.AppModel
+import com.shayor.anews.data.Digest
 import com.shayor.anews.data.Follow
 import com.shayor.anews.data.Story
 import com.shayor.anews.data.Title
@@ -46,7 +47,14 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -131,9 +139,11 @@ sealed interface Page {
     }
     data object Explore : Page
     data object Buzz : Page
-    data object Search : Page
+    /** For titles, or for [news]. */
+    data class Search(val news: Boolean = false) : Page
     data class Browse(val heading: String, val wish: Wish) : Page
     data object Inbox : Page
+    data class Today(val digest: Digest) : Page
 }
 
 /** An open page. It comes up a little from [origin], the place on screen it was opened from. */
@@ -212,6 +222,7 @@ fun Shell(model: AppModel, onTheme: (ThemeMode) -> Unit) {
                 LeaveSheet(model)
                 PlaceSheet(model)
                 ThemeSheet(model)
+                Viewer(model)
                 NoticeBar(model, Modifier.align(Alignment.TopCenter))
             }
         }
@@ -437,9 +448,10 @@ private fun Pages(model: AppModel, explore: @Composable () -> Unit) {
                 is Page.Article -> ArticleScreen(page.story, entry)
                 Page.Explore -> explore()
                 Page.Buzz -> Box { Backdrop(); BuzzScreen() }
-                Page.Search -> SearchScreen()
+                is Page.Search -> SearchScreen(page.news)
                 is Page.Browse -> BrowseScreen(page.heading, page.wish)
                 Page.Inbox -> InboxScreen()
+                is Page.Today -> TodayScreen(page.digest)
             }
         }
     }
@@ -533,11 +545,16 @@ private fun PlaceSheet(model: AppModel) = BottomSheet(model.placing, { "Which ${
     }
 }
 
+/**
+ * What there is to say, on a card that comes down from the upper edge and lies on the page like the other bars. What happened to a title
+ * has its picture beside it and opens when it is tapped. Pushed up, it goes.
+ */
 @Composable
 private fun NoticeBar(model: AppModel, modifier: Modifier) {
     val notice = model.notice
-    LaunchedEffect(notice) {
-        if (notice != null) {
+    var held by remember { mutableStateOf(false) }
+    LaunchedEffect(notice, held) {
+        if (notice != null && !held) {
             delay(if (notice.event != null || notice.action != null) 5500 else 2600)
             if (model.notice === notice) model.notice = null
         }
@@ -545,23 +562,40 @@ private fun NoticeBar(model: AppModel, modifier: Modifier) {
     AnimatedContent(
         notice, modifier.statusBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp),
         transitionSpec = {
-            (slideInVertically(tween(200, easing = Motion.Out)) { -it / 2 } + fadeIn(tween(120))) togetherWith fadeOut(tween(140))
+            (slideInVertically(tween(320, easing = Motion.Out)) { -it } + fadeIn(tween(160))) togetherWith (slideOutVertically(tween(200)) { -it / 2 } + fadeOut(tween(140))) using SizeTransform(clip = false)
         },
         contentAlignment = Alignment.TopCenter, label = "notice",
     ) { shown ->
         if (shown == null) return@AnimatedContent
         val event = shown.event
+        val shape = if (event != null) Shapes.Row else Shapes.Pill
+        var pushed by remember { mutableFloatStateOf(0f) }
+        val away = with(LocalDensity.current) { 24.dp.toPx() }
         fun act() {
             model.notice = null
             shown.onAction()
         }
         Row(
-            Modifier.widthIn(max = 420.dp).then(if (event != null) Modifier.pressable("open", onClick = ::act) else Modifier).semantics { liveRegion = LiveRegionMode.Polite }
-                .background(Tone.Ink, Shapes.Slip).heightIn(min = 38.dp).padding(start = 20.dp, end = if (shown.action != null) 6.dp else 20.dp),
-            Arrangement.spacedBy(4.dp), Alignment.CenterVertically,
+            Modifier.widthIn(max = 460.dp).then(if (event != null) Modifier.fillMaxWidth() else Modifier).graphicsLayer { translationY = pushed }
+                .draggable(
+                    rememberDraggableState { pushed = (pushed + it).coerceAtMost(0f) }, Orientation.Vertical, onDragStarted = { held = true },
+                    onDragStopped = { speed -> held = false; if (speed < -600f || pushed < -away) { if (model.notice === shown) model.notice = null } else pushed = 0f },
+                )
+                .then(if (event != null) Modifier.pressable("open", onClick = ::act) else Modifier).semantics(mergeDescendants = event != null) { liveRegion = LiveRegionMode.Polite }
+                .shadow(14.dp, shape, ambientColor = Tone.Shade.copy(alpha = 0.4f), spotColor = Tone.Shade.copy(alpha = 0.4f)).background(Tone.Raised, shape),
+            Arrangement.spacedBy(if (event != null) 12.dp else 4.dp), Alignment.CenterVertically,
         ) {
-            Label(if (event != null) "${event.heading}: ${event.text}" else shown.text, Modifier.weight(1f, fill = false).padding(vertical = 6.dp), Type.Label, Tone.OnInk, lines = 2)
-            if (shown.action != null) Box(Modifier.pressable(onClick = ::act).height(38.dp).padding(horizontal = 14.dp), Alignment.Center) { Label(shown.action, style = Type.Label.copy(fontWeight = Type.Lead.fontWeight), color = Tone.Spark) }
+            if (event != null) {
+                if (event.image != null) Picture(event.image, 0, Modifier.padding(start = 10.dp, top = 10.dp, bottom = 10.dp).size(52.dp).clip(Shapes.Thumb))
+                Column(Modifier.weight(1f).padding(start = if (event.image == null) 18.dp else 0.dp, top = 11.dp, bottom = 11.dp), Arrangement.spacedBy(2.dp)) {
+                    Label(event.heading, style = Type.Meta, color = Tone.SyrupText)
+                    Label(event.text, style = Type.Label.copy(fontWeight = FontWeight(500)), lines = 2)
+                }
+                Glyph(Line.Next, Modifier.padding(end = 14.dp), 16.dp, 2f) { Tone.Muted }
+            } else {
+                Label(shown.text, Modifier.weight(1f, fill = false).padding(start = 20.dp, end = if (shown.action != null) 0.dp else 20.dp, top = 12.dp, bottom = 12.dp), Type.Label.copy(fontWeight = FontWeight(500)), lines = 2)
+                if (shown.action != null) Box(Modifier.pressable(onClick = ::act).heightIn(min = 46.dp).padding(start = 12.dp, end = 20.dp), Alignment.Center) { Label(shown.action, style = Type.Label, color = Tone.SyrupText) }
+            }
         }
     }
 }

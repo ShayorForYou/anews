@@ -11,6 +11,8 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import com.shayor.anews.data.Digest
+import com.shayor.anews.ui.Page
 import com.shayor.anews.ui.Shell
 import com.shayor.anews.ui.kit.Colours
 import com.shayor.anews.ui.kit.ThemeMode
@@ -72,6 +74,9 @@ class MainActivity : ComponentActivity() {
         when {
             address.scheme == "anews" && address.host == "story" -> parts.firstOrNull()?.toLongOrNull()?.let(model::openStory)
             address.scheme == "anews" && address.host == "title" -> parts.firstOrNull()?.toIntOrNull()?.let(model::openTitle)
+            address.scheme == "anews" && address.host == "chapter" -> parts.firstOrNull()?.toIntOrNull()?.let { model.openChapter(it) }
+            address.scheme == "anews" && address.host == "today" -> model.navigator.open(Page.Today(Digest.read(address.getQueryParameter("episodes"), address.getQueryParameter("stories"))))
+            address.scheme == "anews" && address.host == "explore" -> model.navigator.open(Page.Explore)
             address.host == "anilist.co" && parts.size >= 2 -> parts[1].toIntOrNull()?.let(model::openTitle)
         }
     }

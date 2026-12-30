@@ -13,9 +13,9 @@ import java.time.ZoneOffset
 import java.util.zip.GZIPInputStream
 
 /** A title as a list file names it: by its number at AniList, or at MyAnimeList where [mal] is set. */
-data class Kept(val id: Int, val mal: Boolean, val kind: Kind, val shelf: Shelf, val progress: Int, val changed: Long = 0)
+data class Kept(val id: Int, val mal: Boolean, val kind: Kind, val shelf: Shelf, val progress: Int, val changed: Long = 0, /** All that is known, if it comes from a copy this app has made. */ val whole: Follow? = null)
 
-/** Reads the files in which AniList (gdpr_data.json) and MyAnimeList (XML, mostly gzipped) hand out a member's lists. */
+/** Writes and reads copies of the list, and reads the files in which AniList (gdpr_data.json) and MyAnimeList (XML, mostly gzipped) hand out a member's lists. */
 object ListFile {
     private const val MOST = 64 * 1024 * 1024
     private val profile = Regex("""^(?:https?://)?(?:www\.)?anilist\.co/user/([^/?#\s]+).*$""", RegexOption.IGNORE_CASE)
@@ -23,13 +23,30 @@ object ListFile {
     /** The member a profile link leads to. A name alone will do as well. Null if it is neither. */
     fun member(text: String): String? = text.trim().let { given -> profile.find(given)?.groupValues?.get(1) ?: given.removePrefix("@").takeIf { it.matches(Regex("\\w{2,}")) } }
 
+    private const val OWN = "{\"anews\":"
+
+    /** A copy of the reader's list, from which it can be put back without asking anyone. */
+    fun write(follows: Collection<Follow>): String = OWN + "1,\"list\":" + JSONArray(follows.map {
+        JSONObject().put("title", it.title.write()).put("shelf", it.shelf.name).put("progress", it.progress).put("alerts", it.alerts).put("news", it.news).put("added", it.added).put("changed", it.changed)
+    }) + "}"
+
+    private fun own(text: String): List<Kept>? = JSONObject(text).optJSONArray("list")?.objects()?.mapNotNull { one ->
+        runCatching {
+            // An episode that was coming up then may be long past. The next look at the catalogue brings the right one.
+            val title = Title.read(one.getJSONObject("title")).let { if (it.nextAt < System.currentTimeMillis()) it.copy(nextAt = 0, nextEpisode = 0) else it }
+            val shelf = Shelf.valueOf(one.getString("shelf"))
+            val follow = Follow(title, shelf, one.optInt("progress").coerceAtLeast(0), one.optBoolean("alerts", true), one.optBoolean("news", true), one.optLong("added"), one.optLong("changed"))
+            Kept(title.id, false, title.kind, shelf, follow.progress, follow.changed, follow)
+        }.getOrNull()
+    }
+
     /** Null if it is no such file. What was dropped stays behind. */
     fun read(input: InputStream): List<Kept>? {
         var bytes = input.whole()
         if (bytes.size > 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()) bytes = GZIPInputStream(bytes.inputStream()).use { it.whole() }
         val text = bytes.toString(Charsets.UTF_8).trimStart('\uFEFF', ' ', '\n', '\r', '\t')
         return when (text.firstOrNull()) {
-            '{' -> aniList(text)
+            '{' -> if (text.startsWith(OWN)) own(text) else aniList(text)
             '<' -> myAnimeList(text)
             else -> null
         }?.distinctBy { it.kind to it.id }

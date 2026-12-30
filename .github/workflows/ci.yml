@@ -84,6 +84,14 @@ jobs:
             echo "::error::Tag $TAG does not match versionName \"$version\" in app/build.gradle.kts"
             exit 1
           fi
+          # The app reads this file to learn of new versions. Trial versions are not announced.
+          announced=$(jq -r .version docs/version.json)
+          case "$TAG" in *-*) ;; *)
+            if [ "$TAG" != "$announced" ]; then
+              echo "::error::docs/version.json says \"$announced\", not $TAG, so nobody would hear of this release"
+              exit 1
+            fi ;;
+          esac
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "::error::Tag $TAG is not on main"
             exit 1

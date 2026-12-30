@@ -17,9 +17,13 @@ import com.shayor.anews.alerts.Alerts
 import com.shayor.anews.alerts.Schedule
 import com.shayor.anews.data.PrefStore
 import com.shayor.anews.data.Repository
+import com.shayor.anews.data.Updates
+import com.shayor.anews.widget.NextWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -30,6 +34,7 @@ class AnewsApp : Application(), SingletonImageLoader.Factory {
     lateinit var prefs: PrefStore private set
     lateinit var repository: Repository private set
     lateinit var alerts: Alerts private set
+    lateinit var updates: Updates private set
 
     override fun onCreate() {
         super.onCreate()
@@ -40,6 +45,7 @@ class AnewsApp : Application(), SingletonImageLoader.Factory {
         }
         prefs = PrefStore(this)
         repository = Repository(this, prefs, scope)
+        updates = Updates(this, repository.http)
         alerts = Alerts(this, prefs, repository)
         repository.onFresh = alerts::news
         repository.onEvent = alerts::event
@@ -47,6 +53,11 @@ class AnewsApp : Application(), SingletonImageLoader.Factory {
         scope.launch {
             combine(repository.follows.filterNotNull(), prefs.flow) { follows, p -> Schedule.next(follows.values, p, System.currentTimeMillis()) }.distinctUntilChanged()
                 .collect { Schedule.episode(this@AnewsApp, repository.followsNow().values, prefs.now) }
+        }
+        // The widget follows the list, the schedule, and the looks of the app.
+        scope.launch {
+            combine(repository.follows.filterNotNull(), repository.week, prefs.flow) { follows, week, p -> listOf(follows, week, p.theme, p.colours, p.own, p.english, p.saver) }.distinctUntilChanged()
+                .collectLatest { delay(700); NextWidget.renew(this@AnewsApp) }
         }
     }
 

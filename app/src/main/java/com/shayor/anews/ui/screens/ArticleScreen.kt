@@ -17,7 +17,14 @@ import com.shayor.anews.data.*
 import com.shayor.anews.ui.*
 import com.shayor.anews.ui.kit.*
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
@@ -102,7 +109,8 @@ fun ArticleScreen(story: Story, entry: Entry) {
 private fun Head(story: Story, image: String?, body: Body?, list: LazyListState) {
     Column {
         if (image != null) Box(Modifier.fillMaxWidth().heightIn(max = 420.dp).aspectRatio(1.16f).drawWithContent { drawContent(); drawRect(Brush.verticalGradient(0.5f to Tone.Ground.copy(alpha = 0f), 1f to Tone.Ground)) }) {
-            Picture(image, 0, Modifier.fillMaxSize().graphicsLayer { translationY = (if (list.firstVisibleItemIndex == 0) list.firstVisibleItemScrollOffset.toFloat() else 0f) * 0.45f }, Cut.Large)
+            val model = LocalModel.current
+            Picture(image, 0, Modifier.fillMaxSize().pressableFlat("enlarge") { model.looking = Look(image) }.graphicsLayer { translationY = (if (list.firstVisibleItemIndex == 0) list.firstVisibleItemScrollOffset.toFloat() else 0f) * 0.45f }, Cut.Large, about = "Picture of the story")
         } else Spacer(Modifier.height(statusBar() + 66.dp))
         Column(Modifier.padding(horizontal = 22.dp).padding(top = 20.dp, bottom = 8.dp), Arrangement.spacedBy(14.dp)) {
             Row(Modifier.semantics(mergeDescendants = true) { }, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
@@ -126,19 +134,44 @@ private fun Head(story: Story, image: String?, body: Body?, list: LazyListState)
 private fun Paragraph(block: Block, text: TextStyle, first: Boolean) {
     val base = Modifier.fillMaxWidth().padding(horizontal = 22.dp)
     when (block.kind) {
-        Block.Kind.Text -> Label(block.text, base.padding(vertical = 9.dp), if (first) text.copy(fontWeight = FontWeight(500)) else text, lines = Int.MAX_VALUE)
+        Block.Kind.Text -> Words(block, base.padding(vertical = 9.dp), if (first) text.copy(fontWeight = FontWeight(500)) else text)
         Block.Kind.Heading -> Label(block.text, base.padding(top = 22.dp, bottom = 4.dp).semantics { heading() }, Type.Lead, lines = 5)
         Block.Kind.Point -> Row(base.padding(vertical = 5.dp), Arrangement.spacedBy(12.dp)) {
             Box(Modifier.padding(top = 11.dp).size(6.dp).background(Tone.SyrupLine, Shapes.Pill))
-            Label(block.text, style = text, lines = Int.MAX_VALUE)
+            Words(block, Modifier, text)
         }
-        Block.Kind.Quote -> Label(block.text, base.padding(vertical = 14.dp, horizontal = 14.dp), Type.Lead.copy(lineHeight = 30.sp), Tone.Muted, lines = Int.MAX_VALUE)
+        Block.Kind.Quote -> Words(block, base.padding(vertical = 14.dp, horizontal = 14.dp), Type.Lead.copy(lineHeight = 30.sp), Tone.Muted)
         Block.Kind.Picture -> Column(Modifier.padding(horizontal = 14.dp, vertical = 14.dp), Arrangement.spacedBy(8.dp)) {
             // Shown whole: key visuals are often upright, and cropping them would cut off what the story is about.
-            Picture(block.image, 0, Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 560.dp).clip(Shapes.Row), Cut.Large, androidx.compose.ui.layout.ContentScale.Fit)
+            val model = LocalModel.current
+            Picture(
+                block.image, 0, Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 560.dp).clip(Shapes.Row).pressableFlat("enlarge") { block.image?.let { model.looking = Look(it, block.text, block.about) } },
+                Cut.Large, androidx.compose.ui.layout.ContentScale.Fit, about = block.about ?: block.text.ifEmpty { "Picture from the story" },
+            )
             if (block.text.isNotEmpty()) Label(block.text, Modifier.padding(horizontal = 8.dp), Type.Meta, Tone.Muted, lines = 4)
         }
     }
+}
+
+/** Text with what the publisher has set apart in it: strong and slanted words, and links, which open over the app. */
+@Composable
+private fun Words(block: Block, modifier: Modifier, style: TextStyle, color: Color = Tone.Ink) {
+    if (block.marks.isEmpty()) return Label(block.text, modifier, style, color, lines = Int.MAX_VALUE)
+    val model = LocalModel.current
+    val link = Tone.SyrupText
+    val text = remember(block, link) {
+        buildAnnotatedString {
+            append(block.text)
+            for (mark in block.marks) when (mark.kind) {
+                Mark.Kind.Strong -> addStyle(SpanStyle(fontWeight = FontWeight(700)), mark.from, mark.to)
+                Mark.Kind.Slanted -> addStyle(SpanStyle(fontStyle = FontStyle.Italic), mark.from, mark.to)
+                Mark.Kind.Link -> mark.url?.let { url ->
+                    addLink(LinkAnnotation.Clickable(url, TextLinkStyles(SpanStyle(color = link, textDecoration = TextDecoration.Underline))) { model.browse(url) }, mark.from, mark.to)
+                }
+            }
+        }
+    }
+    BasicText(text, modifier, style, color = { color })
 }
 
 @Composable

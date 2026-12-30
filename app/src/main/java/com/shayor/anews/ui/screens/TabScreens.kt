@@ -81,7 +81,7 @@ fun BuzzScreen() {
     PullToRefresh({ model.refresh() }, top, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = barSpace())) {
             // The chips below keep room for the clock, so that they can stay under it; the title reaches into that room.
-            item("title") { TabTitle("Buzz", modifier = Modifier.layout { measurable, room -> measurable.measure(room).let { layout(it.width, it.height - top.roundToPx()) { it.place(0, 0) } } }.padding(top = top + 10.dp), back = true) { IconButton(Line.Search, "Search") { model.navigator.open(Page.Search) } } }
+            item("title") { TabTitle("Buzz", modifier = Modifier.layout { measurable, room -> measurable.measure(room).let { layout(it.width, it.height - top.roundToPx()) { it.place(0, 0) } } }.padding(top = top + 10.dp), back = true) { IconButton(Line.Search, "Search the news") { model.navigator.open(Page.Search(news = true)) } } }
             stickyHeader("chips") {
                 val ground = animateFloatAsState(if (pinned) 1f else 0f, tween(220), label = "chips")
                 Row(

@@ -1,9 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Anews</string>
+    <string name="widget_name">Next episode</string>
+    <string name="widget_about">A card for each title on your list: its next episode with a countdown, and what is ready to watch or read</string>
+    <string name="widget_back">Previous title</string>
+    <string name="widget_next">Next title</string>
+    <string name="widget_sample_when">Episode 5, today 19:00</string>
+    <string name="widget_sample_title">Your next episode</string>
+    <string name="widget_sample_count">in 2:45:10</string>
+    <dimen name="widget_corner">24dp</dimen>
     <color name="ground">#F1ECF5</color>
     <style name="Theme.Anews" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/ground</item>
         <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <style name="Widget.Small" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+    <style name="Widget.Title" parent="Widget.Small">
+        <item name="android:layout_marginTop">3dp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:maxLines">2</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+    <style name="Widget.Count" parent="Widget.Small">
+        <item name="android:layout_marginTop">5dp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textSize">19sp</item>
     </style>
 </resources>

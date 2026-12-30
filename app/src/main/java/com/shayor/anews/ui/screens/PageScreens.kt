@@ -55,18 +55,28 @@ private fun Covers(finder: Finder, modifier: Modifier = Modifier, top: Dp = 6.dp
     }
 }
 
+/** The place of news among what can be searched. */
+private const val NEWS = 3
+
 @Composable
-fun SearchScreen() {
+fun SearchScreen(news: Boolean = false) {
     val model = LocalModel.current
     val prefs by model.prefs.collectAsStateWithLifecycle()
     val front by model.repository.front.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val finder = remember { Finder(model.repository, scope) }
     val field = rememberTextFieldState()
-    var kind by remember { mutableIntStateOf(0) }
+    var kind by remember { mutableIntStateOf(if (news) NEWS else 0) }
+    var stories by remember { mutableStateOf<List<Story>?>(null) }
+    val edition by model.repository.edition.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
         snapshotFlow { field.text.toString().trim() to kind }.collectLatest { (text, of) ->
-            if (text.length < 2) return@collectLatest finder.clear()
+            if (text.length < 2) { stories = null; return@collectLatest finder.clear() }
+            if (of == NEWS) {
+                delay(120) // they are on the phone, so there is hardly anything to wait for
+                stories = model.repository.search(text)
+                return@collectLatest
+            }
             delay(380) // while the reader is still typing, nothing is asked
             finder.look(Wish(text, listOf(null, Kind.Anime, Kind.Manga)[of]))
         }
@@ -76,9 +86,9 @@ fun SearchScreen() {
         Column(Modifier.fillMaxSize().imePadding()) {
             Row(Modifier.padding(start = 14.dp, end = 14.dp, top = statusBar() + 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 IconButton(Line.Back, "Back") { model.navigator.back() }
-                Field(field, "Anime or manga", Modifier.weight(1f), autoFocus = true) { model.remember(field.text.toString()) }
+                Field(field, if (kind == NEWS) "News of the last weeks" else "Anime or manga", Modifier.weight(1f), autoFocus = true) { model.remember(field.text.toString()) }
             }
-            Segments(listOf("Everything", "Anime", "Manga"), kind, Modifier.padding(horizontal = 14.dp, vertical = 10.dp).fillMaxWidth()) { kind = it }
+            Segments(listOf("Titles", "Anime", "Manga", "News"), kind, Modifier.padding(horizontal = 14.dp, vertical = 10.dp).fillMaxWidth()) { kind = it }
             if (field.text.trim().length < 2) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = barSpace())) {
                 if (prefs.searches.isNotEmpty()) item("past") {
                     Column {
@@ -86,19 +96,29 @@ fun SearchScreen() {
                         FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) { prefs.searches.forEach { word -> Chip(word) { field.setTextAndPlaceCursorAtEnd(word) } } }
                     }
                 }
-                val hot = front?.let { if (kind == 2) it.manga else if (kind == 1) it.trending else it.trending.take(3) + it.manga.take(3) }.orEmpty().distinctBy { it.id }.take(6)
+                val hot = if (kind == NEWS) emptyList() else front?.let { if (kind == 2) it.manga else if (kind == 1) it.trending else it.trending.take(3) + it.manga.take(3) }.orEmpty().distinctBy { it.id }.take(6)
                 if (hot.isNotEmpty()) item("hot") { Heading("Trending now", Modifier.padding(top = 6.dp)) }
                 itemsIndexed(hot, { _, it -> it.id }, { _, _ -> "hot" }) { i, title -> HotRow(i + 1, title, Modifier.animateItem()) }
-                item("moods") {
+                if (kind == NEWS) {
+                    val top = edition?.top.orEmpty().take(6)
+                    if (top.isNotEmpty()) item("top") { Heading("Top stories", Modifier.padding(top = 6.dp)) }
+                    items(top, { it.key }, { "story" }) { StoryRow(it, Modifier.padding(horizontal = 14.dp, vertical = 5.dp)) }
+                } else item("moods") {
                     Column(Modifier.padding(top = 14.dp)) {
                         Heading("Pick a mood")
                         GenreWall(front, Modifier.padding(horizontal = 14.dp))
                     }
                 }
+            } else if (kind == NEWS) {
+                val found = stories
+                if (found != null) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = barSpace())) {
+                    if (found.isEmpty()) item("none") { Empty(Line.Search, "No story with that", "The last three weeks from your outlets are searched. Try fewer words.") }
+                    items(found, { it.id }, { "story" }) { StoryRow(it, edition?.cluster(it.id)?.sources ?: listOf(it.source), Modifier.padding(horizontal = 14.dp, vertical = 5.dp)) }
+                }
             } else Covers(finder) { Empty(Line.Search, "Nothing found", "Try fewer letters, or the name in another language.") }
         }
     }
-    DisposableEffect(Unit) { onDispose { if (finder.found.isNotEmpty()) model.remember(field.text.toString()) } }
+    DisposableEffect(Unit) { onDispose { if (finder.found.isNotEmpty() || !stories.isNullOrEmpty()) model.remember(field.text.toString()) } }
 }
 
 /** A title everyone is after right now, behind its place. */
@@ -176,6 +196,40 @@ fun InboxScreen() {
                     }
                 }
             }
+        }
+    }
+}
+
+/** What the daily summary told of, each thing leading on to its own page. */
+@Composable
+fun TodayScreen(digest: Digest) {
+    val model = LocalModel.current
+    val follows = LocalFollows.current
+    val stories by produceState<List<Story>?>(null, digest) { value = digest.stories.mapNotNull { model.repository.story(it) } }
+    val episodes = digest.episodes.mapNotNull { (id, number) -> follows[id]?.let { it.title to number } }
+    Box(Modifier.fillMaxSize()) {
+        Backdrop()
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = barSpace())) {
+            item("bar") { PageBar("Today") }
+            if (episodes.isNotEmpty()) item("episodes") { Heading("Your episodes") }
+            items(episodes, { "e${it.first.id}" }, { "episode" }) { (title, number) ->
+                val place = rememberPlace()
+                Row(
+                    Modifier.padding(horizontal = 14.dp, vertical = 5.dp).fillMaxWidth().then(place.modifier).pressable("open") { model.open(title, place.bounds) }.card(Shapes.Row).padding(10.dp),
+                    Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+                ) {
+                    Picture(title.cover, title.color, Modifier.size(52.dp, 70.dp).clip(Shapes.Thumb), Cut.Medium)
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
+                        Label(title.name, style = Type.Head, lines = 2)
+                        Label(if (title.nextEpisode == number && title.nextAt > Clock.now) "Episode $number at ${hourOf(title.nextAt)}" else "Episode $number is out", style = Type.Meta, color = Tone.Muted)
+                    }
+                }
+            }
+            val news = stories.orEmpty()
+            if (news.isNotEmpty()) item("news") { Heading("Top stories", Modifier.padding(top = 10.dp)) }
+            items(news, { "s${it.id}" }, { "story" }) { StoryRow(it, listOf(it.source), Modifier.padding(horizontal = 14.dp, vertical = 5.dp)) }
+            if (stories != null && news.isEmpty() && episodes.isEmpty()) item("empty") { Empty(Line.Bell, "Nothing left from this summary", "Its stories are no longer on your phone.") }
+            item("all") { Button("All the news", Modifier.padding(horizontal = 22.dp, vertical = 18.dp).fillMaxWidth(), strong = false) { model.navigator.open(Page.Buzz) } }
         }
     }
 }
